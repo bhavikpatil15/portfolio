@@ -1,5 +1,9 @@
 # BP. — Portfolio Foundation
 
+[![Live Site](https://img.shields.io/badge/%E2%96%B6%20OPEN%20LIVE%20SITE-portfolio--psi--pied--76.vercel.app-E52525?style=for-the-badge&labelColor=050505)](https://portfolio-psi-pied-76.vercel.app/#top)
+
+> **Live site:** https://portfolio-psi-pied-76.vercel.app/#top
+
 Visual foundation for Bhavik Patil's personal site: navigation, hero, typography, and a reusable design system. Sections below the hero (About, Projects, Experiments, Contact) are placeholders for the next pass.
 
 ## Stack

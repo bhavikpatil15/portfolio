@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    background-color: #050505;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+
+  /* Keep section headings clear of the fixed navigation bar when jumping to them */
+  section[id] {
+    scroll-margin-top: 4rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    @apply bg-void font-sans text-bone antialiased;
+  }
+
+  ::selection {
+    background: #e52525;
+    color: #050505;
+  }
+
+  /* Thin, hard-edged scrollbar to match the brutalist frame */
+  ::-webkit-scrollbar {
+    width: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #050505;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2a2a2a;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #e52525;
+  }
+
+  /* Hide the native cursor only on devices with a fine pointer */
+  @media (pointer: fine) {
+    .custom-cursor-active,
+    .custom-cursor-active * {
+      cursor: none !important;
+    }
+  }
+}
+
+@layer components {
+  /* Transparent fill, thin red outline — used for the oversized hero word */
+  .outline-display {
+    color: transparent;
+    -webkit-text-stroke: 1px #e52525;
+    text-stroke: 1px #e52525;
+  }
+
+  /* Faint technical grid used as a background texture */
+  .blueprint-grid {
+    background-image:
+      linear-gradient(to right, rgba(237, 233, 227, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(237, 233, 227, 0.04) 1px, transparent 1px);
+    background-size: 64px 64px;
+  }
+
+  .frame {
+    @apply border border-bone/10;
+  }
+
+  /* Monochrome editorial treatment for photos and placeholders */
+  .portrait-treatment {
+    filter: grayscale(100%) contrast(1.15) brightness(0.92);
+  }
+
+  .label {
+    @apply font-mono text-[10px] uppercase tracking-tech text-bone/50;
+  }
+}

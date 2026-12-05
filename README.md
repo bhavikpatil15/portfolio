@@ -4,6 +4,8 @@
 
 > **Live site:** https://portfolio-psi-pied-76.vercel.app/#top
 
+> **A note from me:** I'm still working on my skills and don't know a lot of things yet, but I'm learning, and I will keep modifying this portfolio from time to time as I grow.
+
 Visual foundation for Bhavik Patil's personal site: navigation, hero, typography, and a reusable design system. Sections below the hero (About, Projects, Experiments, Contact) are placeholders for the next pass.
 
 ## Stack

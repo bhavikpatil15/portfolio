@@ -37,7 +37,7 @@ export const PROJECTS: Project[] = [
     tech: ["HTML", "CSS", "JavaScript", "localStorage"],
     preview: "grievease",
     github: "https://github.com/bhavikpatil15/Complaint-management-system-dmce-",
-    live: "https://complaint-management-system-dmce.vercel.app/",
+    live: "https://grievease-five.vercel.app/",
   },
   {
     id: "parkease",

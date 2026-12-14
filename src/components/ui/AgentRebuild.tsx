@@ -13,7 +13,9 @@ const BLUE = "#3B82F6";
 const COLORS = ["#E52525", "#F97316", "#22D3EE", "#A855F7", "#22C55E", "#FACC15"];
 const BLOCK_SEL = "h1,h2,h3,h4,p,a,button,img,figure,li,span,label";
 const LEAF_TAGS = /^(H1|H2|H3|H4|P|A|BUTTON|IMG|FIGURE)$/;
-const DUR = 2000;
+const DUR = 3000;
+const SPEED = 55; // px per second for the automatic scroll
+const START_DELAY = 1200;
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -28,10 +30,19 @@ export default function AgentRebuild() {
 
     const built = new WeakSet<Element>();
     let started = false;
+    let pauseUntil = 0;
+    let stopped = false;
+    let rafId = 0;
+    let lastT = 0;
+    const autoStartAt = performance.now() + START_DELAY;
+    const htmlEl = document.documentElement;
+    const prevBehavior = htmlEl.style.scrollBehavior;
+    htmlEl.style.scrollBehavior = "auto";
 
     const rebuild = (section: HTMLElement) => {
       if (built.has(section)) return;
       built.add(section);
+      pauseUntil = performance.now() + DUR + 800; // let the auto-scroll wait while this builds
       if (getComputedStyle(section).position === "static") section.style.position = "relative";
 
       const sr = section.getBoundingClientRect();
@@ -55,7 +66,7 @@ export default function AgentRebuild() {
           `left:${p.x - 2}px;top:${p.y - 2}px;width:${p.w + 4}px;height:${p.h + 4}px`;
         section.appendChild(cover);
         cover.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: 380,
+          duration: 620,
           delay: rnd(0, DUR * 0.7),
           easing: "ease-out",
           fill: "both",
@@ -76,7 +87,7 @@ export default function AgentRebuild() {
         box.appendChild(label);
         section.appendChild(box);
         box.animate([{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], {
-          duration: 900,
+          duration: 1400,
           delay: rnd(0, DUR * 0.6),
           fill: "both",
         }).onfinish = () => box.remove();
@@ -96,7 +107,7 @@ export default function AgentRebuild() {
         const sy = rnd(0, H);
         a.animate(
           [{ transform: `translate(${sx}px,${sy}px)` }, { transform: `translate(${tx}px,${ty}px)` }],
-          { duration: rnd(700, 1400), delay: rnd(0, DUR * 0.5), easing: "cubic-bezier(.22,1,.36,1)", fill: "both" }
+          { duration: rnd(1200, 2400), delay: rnd(0, DUR * 0.5), easing: "cubic-bezier(.22,1,.36,1)", fill: "both" }
         ).onfinish = () => a.remove();
       }
     };
@@ -121,9 +132,33 @@ export default function AgentRebuild() {
       });
     };
 
+    // Automatic scroll: slow, paused while a section builds, stops on any user input
+    const stopAuto = () => {
+      stopped = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+    };
+    const tick = (t: number) => {
+      if (!lastT) lastT = t;
+      const dt = Math.min(64, t - lastT) / 1000;
+      lastT = t;
+      if (t > autoStartAt && t > pauseUntil) {
+        const max = htmlEl.scrollHeight - window.innerHeight;
+        if (window.scrollY >= max - 2) stopAuto();
+        else window.scrollBy(0, SPEED * dt);
+      }
+      if (!stopped) rafId = requestAnimationFrame(tick);
+    };
+    const userStops = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+    userStops.forEach((ev) => window.addEventListener(ev, stopAuto, { passive: true }));
+    rafId = requestAnimationFrame(tick);
+
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", check);
     return () => {
+      stopAuto();
+      userStops.forEach((ev) => window.removeEventListener(ev, stopAuto));
+      htmlEl.style.scrollBehavior = prevBehavior;
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", check);
       if (frame) cancelAnimationFrame(frame);

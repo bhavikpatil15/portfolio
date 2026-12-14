@@ -11,13 +11,13 @@ import Contact from "./components/Contact";
 import Footer from "./components/Footer";
 import CursorFollower from "./components/ui/CursorFollower";
 import ParticleField from "./components/ui/ParticleField";
-import AgentRebuild from "./components/ui/AgentRebuild";
+import IntroExperience from "./components/ui/IntroExperience";
 
 export default function App() {
   return (
     <div className="custom-cursor-active relative min-h-screen overflow-x-hidden bg-void">
       <ParticleField />
-      <AgentRebuild />
+      <IntroExperience />
       <CursorFollower />
       <Loader />
       <Navbar />

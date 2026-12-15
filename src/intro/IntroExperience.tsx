@@ -1,30 +1,44 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { INTRO } from "./config";
 import { VirtualCursor } from "./cursors";
+import { IntroSound } from "./sound";
 
 /**
- * Swarm introduction, played once per browser session on the real page.
- * Lifecycle: blank canvas -> swarm orbits the monogram -> groups disperse and
- * build blocks (boxes, rectangles, typing) -> auto-tour scrolls to the footer ->
- * regroup, disperse, return to top -> the real page is left untouched.
+ * Task-driven website construction engine.
+ * Lifecycle per element: HIDDEN -> CURSOR APPROACH -> CREATION -> REFINEMENT -> COMPLETED.
+ * The viewport starts completely empty (#050505 + cursors) and every element is
+ * visually constructed in synchronization with its assigned cursor's movement.
  */
 
-type Kind = "reveal" | "rect" | "type";
+type ComponentKind = "container" | "image" | "line" | "button" | "text";
+type TaskState = "hidden" | "approaching" | "creating" | "refining" | "completed";
+
 type Task = {
+  id: string;
   el: HTMLElement;
-  cover: HTMLElement;
   section: HTMLElement;
-  kind: Kind;
+  kind: ComponentKind;
   parent: Task | null;
-  done: boolean;
-  claimed: boolean;
-  overlay: HTMLElement | null;
+  state: TaskState;
+  progress: number;
+  duration: number;
+  startTime: number;
+  refineUntil: number;
+  assignedCursor: Actor | null;
+  // Saved original state for clean restoration
+  origText: string | null;
+  origClipPath: string;
+  origTransform: string;
+  origTransition: string;
+  isLeafText: boolean;
 };
-type Phase = "wait" | "orbit" | "seek" | "drag" | "type" | "act" | "idle" | "disperse" | "gone";
+
+type ActorPhase = "wait" | "orbit" | "approach" | "create" | "refine" | "idle" | "disperse" | "gone";
+
 type Actor = {
   c: VirtualCursor;
   group: number;
-  phase: Phase;
+  phase: ActorPhase;
   task: Task | null;
   until: number;
   entryAt: number;
@@ -34,8 +48,6 @@ type Actor = {
   goal: () => { x: number; y: number };
   sx: number;
   sy: number;
-  typed: number;
-  typeStart: number;
   box: HTMLElement;
   label: HTMLElement;
   gv: HTMLElement;
@@ -44,9 +56,10 @@ type Actor = {
   rectLabel: HTMLElement;
 };
 
-const BLOCK_SEL = "h1,h2,h3,h4,p,a,button,img,figure,li,span,label";
-const LEAF_TAGS = /^(H1|H2|H3|H4|P|A|BUTTON|IMG|FIGURE)$/;
-const TEXT_TAGS = /^(H1|H2|H3|H4|P|A|SPAN|LI|LABEL|BUTTON)$/;
+const BLOCK_SEL = "h1,h2,h3,h4,p,a,button,img,figure,li,span,label,hr";
+const LEAF_TAGS = /^(H1|H2|H3|H4|P|A|BUTTON|IMG|FIGURE|HR)$/;
+const TEXT_TAGS = /^(H1|H2|H3|H4|P|A|SPAN|LI|LABEL)$/;
+
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -58,18 +71,22 @@ const h = (tag: string, css: string) => {
 };
 
 export default function IntroExperience() {
+  const [runId, setRunId] = useState(0);
+
   useEffect(() => {
-    let played = false;
-    try {
-      played = sessionStorage.getItem(INTRO.storageKey) === "1";
-    } catch {
-      played = false;
-    }
-    if (played || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const onReplay = () => setRunId((n) => n + 1);
+    window.addEventListener("bp-intro-replay", onReplay);
+    return () => window.removeEventListener("bp-intro-replay", onReplay);
+  }, []);
+
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const htmlEl = document.documentElement;
     const prevBehavior = htmlEl.style.scrollBehavior;
     htmlEl.style.scrollBehavior = "auto";
+    htmlEl.setAttribute("data-intro-active", "true");
+
     const mobile = window.innerWidth < 768;
     const W = () => window.innerWidth;
     const H = () => window.innerHeight;
@@ -86,6 +103,7 @@ export default function IntroExperience() {
     let tourV = 0;
     let pendingCache = 0;
     let pendingAt = 0;
+    let taskSeq = 0;
     const timers: number[] = [];
     const start = performance.now();
     const tasks: Task[] = [];
@@ -95,6 +113,17 @@ export default function IntroExperience() {
     const groups: VirtualCursor[][] = [[], [], [], []];
     let shedCount = 0;
     let split = false;
+    let particlesRevealed = false;
+    let speedMult = 1;
+    let mouseX = W() / 2;
+    let mouseY = H() / 2;
+    const onMouseMove = (e: PointerEvent | MouseEvent) => {
+      mouseX = e.clientX;
+      mouseY = e.clientY;
+    };
+    window.addEventListener("pointermove", onMouseMove, { passive: true });
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    const sound = new IntroSound();
 
     // ---------- Layer, canvas, monogram, toolbar, skip ----------
     const layer = h("div", "position:fixed;inset:0;z-index:900;pointer-events:none;overflow:hidden");
@@ -121,25 +150,69 @@ export default function IntroExperience() {
     const toolbar = h(
       "div",
       "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;" +
-        "padding:8px 14px;background:rgba(17,17,17,.92);border:1px solid rgba(237,233,227,.12);" +
-        "font:500 10px/1 ui-monospace,monospace;letter-spacing:.18em;text-transform:uppercase;" +
-        "color:rgba(237,233,227,.7);white-space:nowrap;transition:opacity .6s ease;opacity:0"
+        "padding:7px 12px;background:rgba(17,17,17,.94);border:1px solid rgba(237,233,227,.14);border-radius:999px;" +
+        "font:500 10px/1 ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;pointer-events:auto;" +
+        "color:rgba(237,233,227,.8);white-space:nowrap;transition:opacity .6s ease;opacity:0;backdrop-filter:blur(8px)"
     );
+    const speakerOnSvg =
+      '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    const speakerOffSvg =
+      '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
     toolbar.innerHTML =
-      '<span style="display:flex;gap:4px">' +
+      '<span style="display:flex;gap:3px">' +
       INTRO.palette
         .slice(0, 5)
-        .map((c) => `<span style="width:8px;height:8px;background:${c};display:inline-block"></span>`)
+        .map((c) => `<span style="width:7px;height:7px;border-radius:50%;background:${c};display:inline-block"></span>`)
         .join("") +
-      '</span><span data-t></span>';
+      '</span><span data-t></span>' +
+      '<button type="button" data-speed style="background:rgba(255,255,255,.08);border:none;color:inherit;font:inherit;padding:4px 7px;border-radius:999px;cursor:pointer">1×</button>' +
+      `<button type="button" data-snd title="Sound on (M)" style="background:none;border:none;color:inherit;display:flex;align-items:center;padding:3px;cursor:pointer">${speakerOnSvg}</button>` +
+      '<button type="button" data-exit title="Skip intro (Esc)" style="background:none;border:none;color:rgba(237,233,227,.6);font:inherit;padding:3px 5px;cursor:pointer">✕</button>';
     layer.appendChild(toolbar);
     const toolbarText = toolbar.querySelector<HTMLElement>("[data-t]");
+    const speedBtn = toolbar.querySelector<HTMLButtonElement>("[data-speed]");
+    const sndBtn = toolbar.querySelector<HTMLButtonElement>("[data-snd]");
+    const exitBtn = toolbar.querySelector<HTMLButtonElement>("[data-exit]");
+    speedBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      sound.unlock();
+      speedMult = speedMult === 1 ? 2 : speedMult === 2 ? 3 : 1;
+      speedBtn.textContent = `${speedMult}×`;
+    });
+    const toggleSound = (e?: Event) => {
+      e?.stopPropagation();
+      const muted = sound.toggle();
+      if (sndBtn) {
+        sndBtn.innerHTML = muted ? speakerOffSvg : speakerOnSvg;
+        sndBtn.style.color = muted ? "rgba(237,233,227,.38)" : "rgba(237,233,227,.85)";
+        sndBtn.title = muted ? "Sound off (M)" : "Sound on (M)";
+      }
+    };
+    sndBtn?.addEventListener("click", toggleSound);
+    exitBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      finish(true);
+    });
     requestAnimationFrame(() => (toolbar.style.opacity = "1"));
+
+    // Figma-style 20px top & left rulers
+    const rulerTop = h(
+      "div",
+      "position:fixed;top:0;left:20px;right:0;height:20px;background:rgba(28,28,28,.9);border-bottom:1px solid rgba(255,255,255,.08);" +
+        "background-image:repeating-linear-gradient(to right,rgba(255,255,255,.18) 0 1px,transparent 1px 50px);opacity:0;transition:opacity .4s ease;pointer-events:none"
+    );
+    const rulerLeft = h(
+      "div",
+      "position:fixed;top:20px;left:0;bottom:0;width:20px;background:rgba(28,28,28,.9);border-right:1px solid rgba(255,255,255,.08);" +
+        "background-image:repeating-linear-gradient(to bottom,rgba(255,255,255,.18) 0 1px,transparent 1px 50px);opacity:0;transition:opacity .4s ease;pointer-events:none"
+    );
+    layer.appendChild(rulerTop);
+    layer.appendChild(rulerLeft);
 
     let status = "Hero";
     let progressDone = 0;
     const updateToolbar = () => {
-      if (toolbarText) toolbarText.textContent = `Assembling · ${status} · ${progressDone}/${tasks.length}`;
+      if (toolbarText) toolbarText.textContent = `Constructing · ${status} · ${progressDone}/${tasks.length}`;
     };
 
     const skip = h(
@@ -159,7 +232,7 @@ export default function IntroExperience() {
       const c = new VirtualCursor(i, layer);
       const box = h(
         "div",
-        `position:absolute;left:0;top:0;border:1px solid ${INTRO.blue};opacity:0;transition:opacity .25s ease;pointer-events:none`
+        `position:absolute;left:0;top:0;border:1px solid ${INTRO.blue};opacity:0;transition:opacity .2s ease;pointer-events:none`
       );
       [
         "left:-4px;top:-4px",
@@ -176,10 +249,12 @@ export default function IntroExperience() {
       );
       box.appendChild(label);
       layer.appendChild(box);
-      const gv = h("div", `position:absolute;top:0;height:100%;width:1px;background:${INTRO.ember};opacity:0;transition:opacity .25s ease`);
-      const gh = h("div", `position:absolute;left:0;width:100%;height:1px;background:${INTRO.ember};opacity:0;transition:opacity .25s ease`);
+
+      const gv = h("div", `position:absolute;top:0;height:100%;width:1px;background:${INTRO.ember};opacity:0;transition:opacity .2s ease`);
+      const gh = h("div", `position:absolute;left:0;width:100%;height:1px;background:${INTRO.ember};opacity:0;transition:opacity .2s ease`);
       layer.appendChild(gv);
       layer.appendChild(gh);
+
       const rect = h("div", `position:absolute;left:0;top:0;border:1px solid ${INTRO.blue};background:rgba(59,130,246,.08);display:none`);
       const rectLabel = h(
         "span",
@@ -206,8 +281,6 @@ export default function IntroExperience() {
         goal: () => ({ x: cx, y: cy }),
         sx: 0,
         sy: 0,
-        typed: 0,
-        typeStart: 0,
         box,
         label,
         gv,
@@ -222,122 +295,167 @@ export default function IntroExperience() {
       groups[actor.group].push(c);
     }
 
-    // ---------- Blueprint extraction and cover layers ----------
+    // ---------- Blueprint extraction (NO dark covers) ----------
     const sectionEls: HTMLElement[] = [];
     const header = document.querySelector<HTMLElement>("header");
     const hero = document.querySelector<HTMLElement>("#top");
     if (header) sectionEls.push(header);
     if (hero) sectionEls.push(hero);
-    INTRO.sections.forEach((s) => {
-      const el = document.querySelector<HTMLElement>(s);
-      if (el) sectionEls.push(el);
+    document.querySelectorAll<HTMLElement>("main > *").forEach((el) => {
+      if (!sectionEls.includes(el)) sectionEls.push(el);
     });
+    const footer = document.querySelector<HTMLElement>("footer");
+    if (footer && !sectionEls.includes(footer)) sectionEls.push(footer);
 
     const isContainer = (el: HTMLElement, section: HTMLElement) => {
       if (el === section || el.tagName === "SVG") return false;
       const r = el.getBoundingClientRect();
       const small = el.tagName === "SPAN";
-      if (small ? r.width < 40 || r.height < 16 : r.width < 120 || r.height < 48) return false;
+      if (small ? r.width < 40 || r.height < 16 : r.width < 100 || r.height < 40) return false;
       const cs = getComputedStyle(el);
       const hasBg = cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent";
-      const hasBorder = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== "none";
+      const hasBorder =
+        (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== "none") ||
+        (parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== "none");
       return hasBg || hasBorder;
     };
 
-    const coverAt = (section: HTMLElement, r: DOMRect, bg: string) => {
-      const sr = section.getBoundingClientRect();
-      const c = h(
-        "div",
-        `position:absolute;z-index:4;pointer-events:none;background:${bg};` +
-          `left:${r.left - sr.left - 2}px;top:${r.top - sr.top - 2}px;width:${r.width + 4}px;height:${r.height + 4}px`
-      );
-      section.appendChild(c);
-      return c;
+    const classifyElement = (el: HTMLElement): ComponentKind => {
+      const tag = el.tagName;
+      if (tag === "IMG" || tag === "FIGURE") return "image";
+      if (tag === "BUTTON" || (tag === "A" && el.className.includes("border"))) return "button";
+      if (tag === "HR" || (el.getBoundingClientRect().height <= 4 && el.getBoundingClientRect().width > 40)) return "line";
+      if (TEXT_TAGS.test(tag)) return "text";
+      return "container";
+    };
+
+    const durationFor = (kind: ComponentKind, el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      if (kind === "text") {
+        const len = (el.textContent ?? "").trim().length;
+        return clamp(len * 16, 240, 780);
+      }
+      if (kind === "image") return clamp(r.width * 0.9, 360, 720);
+      if (kind === "line") return clamp(r.width * 0.4, 240, 520);
+      if (kind === "button") return 340;
+      return clamp(r.width * 0.6, 300, 620);
+    };
+
+    const registerTask = (el: HTMLElement, section: HTMLElement, kind: ComponentKind, parent: Task | null): Task => {
+      const isLeafText = kind === "text" && el.children.length === 0 && (el.textContent ?? "").trim().length > 0;
+      const origText = isLeafText ? el.textContent : null;
+      const task: Task = {
+        id: `task-${++taskSeq}`,
+        el,
+        section,
+        kind,
+        parent,
+        state: "hidden",
+        progress: 0,
+        duration: durationFor(kind, el),
+        startTime: 0,
+        refineUntil: 0,
+        assignedCursor: null,
+        origText,
+        origClipPath: el.style.clipPath,
+        origTransform: el.style.transform,
+        origTransition: el.style.transition,
+        isLeafText,
+      };
+      el.setAttribute("data-intro-state", "hidden");
+      el.style.transition = "none";
+      tasks.push(task);
+      return task;
     };
 
     const openSection = (section: HTMLElement) => {
       if (opened.has(section)) return;
       opened.add(section);
-      if (getComputedStyle(section).position === "static") section.style.position = "relative";
+      section.setAttribute("data-intro-section-ready", "true");
+
       const key = Object.keys(INTRO.sectionNames).find((k) => document.querySelector(k) === section);
       if (key) status = INTRO.sectionNames[key];
+
+      // SectionRule (divider between sections)
+      if (section.children.length <= 2 && section.getBoundingClientRect().height < 80) {
+        registerTask(section, section, "line", null);
+        updateToolbar();
+        return;
+      }
 
       const containers: Task[] = [];
       Array.from(section.querySelectorAll<HTMLElement>("div,section,article,li,span")).forEach((el) => {
         if (!isContainer(el, section)) return;
-        const t: Task = {
-          el,
-          cover: coverAt(section, el.getBoundingClientRect(), INTRO.canvas),
-          section,
-          kind: "rect",
-          parent: null,
-          done: false,
-          claimed: false,
-          overlay: null,
-        };
+        const t = registerTask(el, section, "container", null);
         containers.push(t);
-        tasks.push(t);
       });
 
       Array.from(section.querySelectorAll<HTMLElement>(BLOCK_SEL))
-        .filter((el) => el.offsetWidth > 12 && el.offsetHeight > 8 && (el.children.length === 0 || LEAF_TAGS.test(el.tagName)))
-        .slice(0, 120)
+        .filter((el) => el.offsetWidth > 10 && el.offsetHeight > 4 && (el.children.length === 0 || LEAF_TAGS.test(el.tagName)))
+        .slice(0, 140)
         .filter((el) => !containers.some((c) => c.el === el))
         .forEach((el) => {
-          // Parent container must be finished before its children are built
           let parent: Task | null = null;
           containers.forEach((c) => {
             if (c.el !== el && c.el.contains(el) && (!parent || c.el.contains(parent.el))) parent = c;
           });
-          const kind: Kind = /^H[1-3]$/.test(el.tagName) && (el.textContent ?? "").trim() ? "type" : "reveal";
-          tasks.push({
-            el,
-            cover: coverAt(section, el.getBoundingClientRect(), INTRO.canvas),
-            section,
-            kind,
-            parent,
-            done: false,
-            claimed: false,
-            overlay: null,
-          });
+          registerTask(el, section, classifyElement(el), parent);
         });
+
       updateToolbar();
     };
 
-    const complete = (t: Task) => {
-      if (t.done) return;
-      t.done = true;
-      progressDone++;
-      const c = t.cover;
-      c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: "forwards" }).onfinish = () => c.remove();
-      if (t.overlay) {
-        const o = t.overlay;
-        t.overlay = null;
-        o.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: "forwards" }).onfinish = () => o.remove();
+    const setTaskState = (t: Task, state: TaskState) => {
+      t.state = state;
+      t.el.setAttribute("data-intro-state", state);
+    };
+
+    const completeTask = (t: Task) => {
+      if (t.state === "completed") return;
+      t.progress = 1;
+      setTaskState(t, "completed");
+      t.el.style.clipPath = t.origClipPath;
+      t.el.style.transform = t.origTransform;
+      t.el.style.transition = t.origTransition;
+      if (t.isLeafText && t.origText !== null) {
+        t.el.textContent = t.origText;
       }
+      progressDone++;
       updateToolbar();
     };
 
     const closeSection = (section: HTMLElement) => {
       tasks.forEach((t) => {
-        if (t.section === section) complete(t);
+        if (t.section === section) completeTask(t);
       });
     };
 
     const inView = (el: HTMLElement) => {
       const r = el.getBoundingClientRect();
-      return r.bottom > 60 && r.top < H() - 60;
+      return r.bottom > 40 && r.top < H() - 40;
     };
 
     const heroRatio = () => {
       const hs = tasks.filter((t) => t.section === hero);
       if (!hs.length) return 1;
-      return hs.filter((t) => t.done).length / hs.length;
+      return hs.filter((t) => t.state === "completed").length / hs.length;
     };
 
     // ---------- Scheduler ----------
-    const available = (t: Task) => !t.done && !t.claimed && (!t.parent || t.parent.done) && inView(t.el);
-    const priority = (k: Kind) => (k === "rect" ? 0 : k === "type" ? 1 : 2);
+    const dependencyReady = (t: Task) => {
+      if (!t.parent) return true;
+      return t.parent.state === "completed" || (t.parent.state === "creating" && t.parent.progress >= 0.35);
+    };
+
+    const available = (t: Task) => t.state === "hidden" && dependencyReady(t) && inView(t.el);
+
+    const priority = (k: ComponentKind) => {
+      if (k === "container") return 0;
+      if (k === "image") return 1;
+      if (k === "line") return 2;
+      if (k === "button") return 3;
+      return 4;
+    };
 
     const pickTask = (a: Actor): Task | null => {
       const pool = tasks.filter(available);
@@ -351,15 +469,15 @@ export default function IntroExperience() {
         const qr1 = q.el.getBoundingClientRect();
         return Math.hypot(pr1.left - cx, pr1.top - cy) - Math.hypot(qr1.left - cx, qr1.top - cy);
       });
-      return pool[Math.floor(Math.random() * Math.min(pool.length, 5))];
+      return pool[Math.floor(Math.random() * Math.min(pool.length, 4))];
     };
 
     const wander = (a: Actor) => {
       const p = { x: rnd(60, W() - 60), y: rnd(120, H() - 120) };
       a.goal = () => p;
-      a.phase = "seek";
+      a.phase = "approach";
       a.task = null;
-      a.until = performance.now() - start + 1400;
+      a.until = performance.now() - start + 1100;
     };
 
     const assign = (a: Actor, t: number) => {
@@ -368,42 +486,43 @@ export default function IntroExperience() {
         wander(a);
         return;
       }
-      task.claimed = true;
+      setTaskState(task, "approaching");
+      task.assignedCursor = a;
       a.task = task;
       const el = task.el;
-      if (task.kind === "reveal") {
-        const fx = rnd(0.25, 0.75);
-        const fy = rnd(0.3, 0.7);
-        a.goal = () => {
-          const r = el.getBoundingClientRect();
-          return { x: r.left + r.width * fx, y: r.top + r.height * fy };
-        };
-        a.c.setShape("pointer");
-      } else if (task.kind === "rect") {
-        a.goal = () => {
-          const r = el.getBoundingClientRect();
-          return { x: r.left + 8, y: r.top + 8 };
-        };
-        a.c.setShape("pointer");
-      } else {
+
+      if (task.kind === "text") {
         a.goal = () => {
           const r = el.getBoundingClientRect();
           return { x: r.left + 2, y: r.top + r.height * 0.5 };
         };
         a.c.setShape("ibeam");
+      } else if (task.kind === "line") {
+        a.goal = () => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left + 2, y: r.top + r.height * 0.5 };
+        };
+        a.c.setShape("pen");
+      } else {
+        a.goal = () => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left + 4, y: r.top + 4 };
+        };
+        a.c.setShape("crosshair");
       }
-      a.phase = "seek";
-      a.until = t + 4200;
+
+      a.phase = "approach";
+      a.until = t + 3200;
     };
 
-    // ---------- Per-task actions ----------
+    // ---------- Visual guides ----------
     const showSelection = (a: Actor, el: HTMLElement) => {
       const r = el.getBoundingClientRect();
       a.box.style.opacity = "1";
       a.gv.style.opacity = "1";
       a.gh.style.opacity = "1";
       a.label.textContent = `${Math.round(r.width)} × ${Math.round(r.height)}`;
-      TEXT_TAGS.test(el.tagName) ? (a.box.style.background = "rgba(59,130,246,.12)") : (a.box.style.background = "transparent");
+      a.box.style.background = TEXT_TAGS.test(el.tagName) ? "rgba(59,130,246,.08)" : "transparent";
     };
 
     const hideSelection = (a: Actor) => {
@@ -412,36 +531,108 @@ export default function IntroExperience() {
       a.gh.style.opacity = "0";
     };
 
-    const startTyping = (a: Actor, task: Task, t: number) => {
-      const el = task.el;
-      const cs = getComputedStyle(el);
-      const sr = task.section.getBoundingClientRect();
+    const updateGuides = (a: Actor) => {
+      const el = a.task?.el;
+      if (!el) return;
       const r = el.getBoundingClientRect();
-      const o = h(
-        "div",
-        `position:absolute;z-index:6;pointer-events:none;left:${r.left - sr.left}px;top:${r.top - sr.top}px;` +
-          `width:${r.width}px;height:${r.height}px;transform-origin:0 0`
-      );
-      const text = h(
-        "span",
-        `display:block;font-family:${cs.fontFamily};font-size:${cs.fontSize};font-weight:${cs.fontWeight};` +
-          `line-height:${cs.lineHeight};letter-spacing:${cs.letterSpacing};text-transform:${cs.textTransform};` +
-          `color:${cs.color};-webkit-text-stroke:${cs.webkitTextStrokeWidth} ${cs.webkitTextStrokeColor};` +
-          `text-align:${cs.textAlign};white-space:normal`
-      );
-      const caret = h("i", `display:inline-block;width:2px;height:0.9em;background:${a.c.color};vertical-align:-0.1em;margin-left:2px`);
-      o.appendChild(text);
-      o.appendChild(caret);
-      caret.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 520, iterations: Infinity, direction: "alternate" });
-      task.section.appendChild(o);
-      task.overlay = o;
-      a.typed = 0;
-      a.typeStart = t;
-      a.phase = "type";
-      a.c.setShape("ibeam");
-      (a as Actor & { text?: string }).text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-      (a as Actor & { textEl?: HTMLElement }).textEl = text;
-      (a as Actor & { scale?: number }).scale = 0.72;
+      a.gv.style.left = `${r.left}px`;
+      a.gh.style.top = `${r.top}px`;
+      a.box.style.left = `${r.left}px`;
+      a.box.style.top = `${r.top}px`;
+      a.box.style.width = `${r.width}px`;
+      a.box.style.height = `${r.height}px`;
+    };
+
+    // ---------- Synchronized creation step ----------
+    const startCreation = (a: Actor, task: Task, t: number) => {
+      setTaskState(task, "creating");
+      task.startTime = t;
+      task.progress = 0;
+      a.phase = "create";
+      a.sx = a.c.x;
+      a.sy = a.c.y;
+
+      if (task.kind === "text") {
+        a.c.setShape("ibeam");
+        if (task.isLeafText) {
+          task.el.textContent = "";
+        } else {
+          task.el.style.clipPath = "inset(0 100% 0 0)";
+        }
+      } else if (task.kind === "line") {
+        a.c.setShape("pen");
+        task.el.style.clipPath = "inset(0 100% 0 0)";
+      } else if (task.kind === "button") {
+        a.c.setShape("crosshair");
+        task.el.style.clipPath = "inset(0 100% 0 0)";
+        task.el.style.transform = "scale(0.94)";
+      } else {
+        // container or image
+        a.c.setShape("crosshair");
+        task.el.style.clipPath = "inset(0 100% 100% 0)";
+      }
+    };
+
+    const stepCreation = (a: Actor, task: Task, t: number) => {
+      const p = clamp(((t - task.startTime) * speedMult) / task.duration, 0, 1);
+      const ep = ease(p);
+      task.progress = p;
+      const r = task.el.getBoundingClientRect();
+
+      if (task.kind === "text") {
+        if (task.isLeafText && task.origText !== null) {
+          const count = Math.max(1, Math.floor(p * task.origText.length));
+          if (task.el.textContent?.length !== count) {
+            task.el.textContent = task.origText.slice(0, count);
+            sound.typeTick();
+          }
+        } else {
+          task.el.style.clipPath = `inset(0 ${(1 - ep) * 100}% 0 0)`;
+        }
+        a.goal = () => ({ x: r.left + r.width * ep, y: r.top + r.height * 0.5 });
+        showSelection(a, task.el);
+        updateGuides(a);
+      } else if (task.kind === "line") {
+        task.el.style.clipPath = `inset(0 ${(1 - ep) * 100}% 0 0)`;
+        a.goal = () => ({ x: r.left + r.width * ep, y: r.top + r.height * 0.5 });
+      } else if (task.kind === "button") {
+        task.el.style.clipPath = `inset(0 ${(1 - ep) * 100}% 0 0)`;
+        task.el.style.transform = `scale(${0.94 + 0.06 * ep})`;
+        a.goal = () => ({ x: r.left + r.width * ep, y: r.top + r.height * 0.5 });
+        showSelection(a, task.el);
+        updateGuides(a);
+      } else {
+        // container or image: diagonal drag synchronized with cursor
+        const rightPct = (1 - ep) * 100;
+        const bottomPct = (1 - ep) * 100;
+        task.el.style.clipPath = `inset(0 ${rightPct}% ${bottomPct}% 0)`;
+        a.goal = () => ({ x: r.left + r.width * ep, y: r.top + r.height * ep });
+
+        a.rect.style.display = "block";
+        a.rect.style.left = `${r.left}px`;
+        a.rect.style.top = `${r.top}px`;
+        a.rect.style.width = `${r.width * ep}px`;
+        a.rect.style.height = `${r.height * ep}px`;
+        a.rectLabel.textContent = `${Math.round(r.width * ep)} × ${Math.round(r.height * ep)}`;
+      }
+
+      if (p >= 1) {
+        a.rect.style.display = "none";
+        if (task.kind === "image" || task.kind === "container" || task.kind === "button") {
+          sound.placePop();
+          setTaskState(task, "refining");
+          a.phase = "refine";
+          a.c.setShape(task.kind === "image" ? "resize" : "pointer");
+          a.until = t + 240;
+          showSelection(a, task.el);
+          updateGuides(a);
+        } else {
+          completeTask(task);
+          hideSelection(a);
+          a.phase = "idle";
+          a.until = t + rnd(100, 320);
+        }
+      }
     };
 
     // ---------- Physics + state machine per frame ----------
@@ -465,166 +656,73 @@ export default function IntroExperience() {
 
       if (a.phase === "orbit") {
         a.orbitA += a.omega * dt;
-        const cx = W() / 2;
-        const cy = H() / 2;
+        const cx = ending ? mouseX : W() / 2;
+        const cy = ending ? mouseY : H() / 2;
         const rad = a.radius;
         a.goal = () => ({ x: cx + Math.cos(a.orbitA) * rad, y: cy + Math.sin(a.orbitA) * rad * 0.6 });
       }
 
-      if ((a.phase === "seek" || a.phase === "drag") && a.task) {
+      if (a.phase === "approach" && a.task) {
         const r = a.task.el.getBoundingClientRect();
         if (r.bottom < -40 || r.top > H() + 40) {
-          a.task.claimed = false;
+          setTaskState(a.task, "hidden");
+          a.task.assignedCursor = null;
           a.task = null;
-          a.rect.style.display = "none";
           a.phase = "idle";
-          a.until = t + 200;
-        }
-      }
-      if (a.phase === "type" && a.task) {
-        const r = a.task.el.getBoundingClientRect();
-        if (r.bottom < -40 || r.top > H() + 40) {
-          // Typing already started: finish it so nothing stays half-built
-          complete(a.task);
-          a.box.style.opacity = "0";
-          a.phase = "act";
-          a.until = t + 200;
+          a.until = t + 150;
         }
       }
 
       const flock = groups[a.group];
-      const gain = a.phase === "orbit" ? 1.1 : 1;
-      const maxSp = a.phase === "drag" ? 420 : undefined;
+      const gain = a.phase === "orbit" ? (ending ? 2.6 : 1.1) : a.phase === "create" ? 1.45 : 1;
+      const maxSp = a.phase === "create" ? 680 : ending && a.phase === "orbit" ? 1200 : undefined;
       c.step(dt, flock, a.goal(), gain, maxSp);
 
-      if (a.phase === "seek" || a.phase === "drag") {
+      if (a.phase === "approach") {
         const g = a.goal();
-        const arrived = c.distanceTo(g) < 14 && c.speed() < 140;
-        if (a.phase === "seek" && (arrived || t > a.until)) arrive(a, t);
-        else if (a.phase === "drag" && (arrived || t > a.until)) finishRect(a, t);
-      } else if (a.phase === "type") {
-        typeStep(a, t);
-      } else if (a.phase === "act") {
-        if (a.task && a.task.kind === "reveal") showSelection(a, a.task.el);
+        const arrived = c.distanceTo(g) < 18 && c.speed() < 180;
+        if (arrived || t > a.until) {
+          if (a.task) startCreation(a, a.task, t);
+          else {
+            a.phase = "idle";
+            a.until = t + 200;
+          }
+        }
+      } else if (a.phase === "create" && a.task) {
+        stepCreation(a, a.task, t);
+      } else if (a.phase === "refine" && a.task) {
+        updateGuides(a);
         if (t >= a.until) {
+          completeTask(a.task);
           hideSelection(a);
+          a.c.setShape("pointer");
           a.phase = "idle";
-          a.until = t + rnd(150, 500);
+          a.until = t + rnd(100, 320);
         }
       } else if (a.phase === "idle") {
         if (t >= a.until) assign(a, t);
-      }
-
-      if (a.phase === "drag") {
-        const r = a.rect;
-        const x0 = Math.min(a.sx, c.x);
-        const y0 = Math.min(a.sy, c.y);
-        r.style.display = "block";
-        r.style.left = `${x0}px`;
-        r.style.top = `${y0}px`;
-        r.style.width = `${Math.abs(c.x - a.sx)}px`;
-        r.style.height = `${Math.abs(c.y - a.sy)}px`;
-        a.rectLabel.textContent = `${Math.round(Math.abs(c.x - a.sx))} × ${Math.round(Math.abs(c.y - a.sy))}`;
-      }
-
-      if (a.phase === "act" || a.phase === "type" || a.phase === "drag") {
-        updateGuides(a);
-      }
-    };
-
-    const updateGuides = (a: Actor) => {
-      const el = a.task?.el;
-      if (!el || a.phase === "drag") return;
-      const r = el.getBoundingClientRect();
-      a.gv.style.left = `${r.left}px`;
-      a.gh.style.top = `${r.top}px`;
-      a.box.style.left = `${r.left}px`;
-      a.box.style.top = `${r.top}px`;
-      a.box.style.width = `${r.width}px`;
-      a.box.style.height = `${r.height}px`;
-    };
-
-    const arrive = (a: Actor, t: number) => {
-      const task = a.task;
-      if (!task) {
-        a.phase = "idle";
-        a.until = t + 300;
-        return;
-      }
-      if (task.kind === "reveal") {
-        complete(task);
-        a.phase = "act";
-        a.until = t + rnd(650, 950);
-        a.c.setShape("pointer");
-        showSelection(a, task.el);
-      } else if (task.kind === "rect") {
-        a.sx = a.c.x;
-        a.sy = a.c.y;
-        a.c.setShape("crosshair");
-        a.goal = () => {
-          const r = task.el.getBoundingClientRect();
-          return { x: r.right - 8, y: r.bottom - 8 };
-        };
-        a.phase = "drag";
-        a.until = t + 2600;
-      } else {
-        startTyping(a, task, t);
-      }
-    };
-
-    const finishRect = (a: Actor, t: number) => {
-      if (a.task) complete(a.task);
-      a.rect.style.display = "none";
-      a.c.setShape("pointer");
-      a.phase = "act";
-      a.until = t + 250;
-    };
-
-    const typeStep = (a: Actor, t: number) => {
-      const task = a.task;
-      const ext = a as Actor & { text?: string; textEl?: HTMLElement; scale?: number };
-      if (!task || !ext.text || !ext.textEl) return;
-      const total = ext.text.length;
-      const dur = clamp(total * 32, 500, 1800);
-      const k = clamp((t - a.typeStart) / dur, 0, 1);
-      const count = Math.floor(k * total);
-      if (count !== a.typed) {
-        a.typed = count;
-        ext.textEl.textContent = ext.text.slice(0, count);
-        const caret = task.overlay?.querySelector("i");
-        if (caret) caret.parentElement?.appendChild(caret);
-      }
-      if (task.overlay) {
-        ext.scale = 0.72 + 0.28 * ease(k);
-        task.overlay.style.transform = `scale(${ext.scale})`;
-      }
-      const r = task.el.getBoundingClientRect();
-      a.goal = () => ({ x: r.left + Math.min(r.width, r.width * k), y: r.top + r.height * 0.5 });
-      updateGuides(a);
-      if (a.typed >= total) {
-        complete(task);
-        a.box.style.opacity = "0";
-        a.phase = "act";
-        a.until = t + 300;
       }
     };
 
     // ---------- Auto-tour ----------
     const stepTour = (t: number, dt: number) => {
       if (!tourOn) {
-        if (t >= INTRO.tourStartMs || heroRatio() >= 0.3) tourOn = true;
+        if (t >= INTRO.tourStartMs || heroRatio() >= 0.35) tourOn = true;
         else return;
+      }
+      if (!particlesRevealed && heroRatio() >= 0.25) {
+        particlesRevealed = true;
+        document.querySelectorAll("canvas").forEach((cv) => cv.setAttribute("data-intro-built", "true"));
       }
       if (t - pendingAt > 250) {
         pendingAt = t;
-        pendingCache = tasks.filter((x) => !x.done && inView(x.el)).length;
+        pendingCache = tasks.filter((x) => x.state !== "completed" && inView(x.el)).length;
       }
       const remainingPx = Math.max(0, maxScroll() - window.scrollY);
       const remainingMs = Math.max(800, INTRO.tourEndMs - t);
       const pace = remainingPx / (remainingMs / 1000);
-      // Slow right down while the cursors are still building what is on screen
-      const mod = pendingCache > 8 ? 0.12 : pendingCache > 3 ? 0.3 : pendingCache > 0 ? 0.6 : 1.6;
-      const target = clamp(pace * mod, 0, 900);
+      const mod = pendingCache > 3 ? 0 : pendingCache > 0 ? 0.25 : 1.0;
+      const target = clamp(pace * mod, 0, 320);
       tourV += (target - tourV) * Math.min(1, dt * 2.5);
       window.scrollTo(0, window.scrollY + tourV * dt);
       if (window.scrollY >= maxScroll() - 2 || t > INTRO.tourEndMs + 2500 || t > INTRO.maxMs) beginEnding();
@@ -647,29 +745,52 @@ export default function IntroExperience() {
     const beginEnding = () => {
       if (ending) return;
       ending = true;
-      tasks.forEach(complete);
+      sound.completeChime();
+      tasks.forEach(completeTask);
+      document.querySelectorAll("canvas").forEach((cv) => cv.setAttribute("data-intro-built", "true"));
+      const elapsedSec = ((performance.now() - start) / 1000).toFixed(1);
+      if (toolbarText) toolbarText.textContent = `Rebuilt by ${actors.length} agents in ${elapsedSec}s`;
+
+      const goLiveBtn = h(
+        "button",
+        "background:#0D99FF;border:none;color:#fff;font:600 10px/1 ui-monospace,monospace;" +
+          "padding:6px 10px;border-radius:999px;cursor:pointer;letter-spacing:.08em;text-transform:uppercase"
+      ) as HTMLButtonElement;
+      goLiveBtn.type = "button";
+      goLiveBtn.textContent = "Go live";
+      goLiveBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        finish(true);
+      });
+
+      const replayBtn = h(
+        "button",
+        "background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);color:#EDE9E3;" +
+          "font:600 10px/1 ui-monospace,monospace;padding:6px 10px;border-radius:999px;cursor:pointer;" +
+          "letter-spacing:.08em;text-transform:uppercase"
+      ) as HTMLButtonElement;
+      replayBtn.type = "button";
+      replayBtn.textContent = "Replay";
+      replayBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        finish(false);
+        window.scrollTo(0, 0);
+        window.dispatchEvent(new CustomEvent("bp-intro-replay"));
+      });
+
+      toolbar.insertBefore(goLiveBtn, speedBtn ?? null);
+      toolbar.insertBefore(replayBtn, speedBtn ?? null);
+
       actors.forEach((a) => {
         a.phase = "orbit";
-        a.radius = rnd(60, 120);
+        a.c.el.style.opacity = "1";
+        a.radius = rnd(14, 52);
         a.omega = rnd(1.4, 2.2) * (a.omega < 0 ? -1 : 1);
         hideSelection(a);
         a.rect.style.display = "none";
         a.c.setShape("pointer");
       });
-      timers.push(
-        window.setTimeout(() => {
-          actors.forEach((a) => {
-            const p =
-              Math.random() < 0.5
-                ? { x: a.c.x < W() / 2 ? -80 : W() + 80, y: rnd(0, H()) }
-                : { x: rnd(0, W()), y: a.c.y < H() / 2 ? -80 : H() + 80 };
-            a.goal = () => p;
-            a.phase = "disperse";
-          });
-        }, 1100)
-      );
-      timers.push(window.setTimeout(() => void scrollTween(0, 1600), 1200));
-      timers.push(window.setTimeout(() => finish(true), INTRO.handoverMs));
+      timers.push(window.setTimeout(() => void scrollTween(0, 1400), 600));
     };
 
     // ---------- Adaptive cursor count ----------
@@ -681,14 +802,17 @@ export default function IntroExperience() {
       shedCount++;
       victim.phase = "gone";
       victim.c.el.style.opacity = "0";
-      if (victim.task && victim.task.claimed && !victim.task.done) victim.task.claimed = false;
+      if (victim.task && victim.task.state !== "completed") {
+        setTaskState(victim.task, "hidden");
+        victim.task.assignedCursor = null;
+      }
     };
 
     // ---------- Main loop ----------
     const sectionTick = () => {
       sectionEls.forEach((s) => {
         const r = s.getBoundingClientRect();
-        if (!opened.has(s) && r.top < H() * 1.4 && r.bottom > -H()) openSection(s);
+        if (!opened.has(s) && r.top < H() * 1.1 && r.bottom > -H() * 0.5) openSection(s);
         else if (opened.has(s) && !closed.has(s) && s !== header && r.bottom < -40) {
           closed.add(s);
           closeSection(s);
@@ -702,15 +826,17 @@ export default function IntroExperience() {
         const t = now - start;
         const dt = clamp((t - lastT) / 1000, 0, 0.05);
         lastT = t;
-        fpsEma = fpsEma * 0.92 + (dt * 1000) * 0.08;
+        fpsEma = fpsEma * 0.92 + dt * 1000 * 0.08;
         if (t > 2000 && fpsEma > 26 && t - lastShed > 1600 && actors.length - shedCount > INTRO.minCursors) {
           shed();
           lastShed = t;
         }
         if (t > INTRO.orbitMs && !split) {
           split = true;
-          canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 800, fill: "forwards" });
+          canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 600, fill: "forwards" });
           mono.style.opacity = "0";
+          rulerTop.style.opacity = "1";
+          rulerLeft.style.opacity = "1";
           actors.forEach((a) => {
             if (a.phase === "orbit") {
               a.phase = "idle";
@@ -734,13 +860,26 @@ export default function IntroExperience() {
       cancelAnimationFrame(raf);
       timers.forEach((id) => window.clearTimeout(id));
       events.forEach((ev) => window.removeEventListener(ev, onUser));
+      window.removeEventListener("pointermove", onMouseMove);
+      window.removeEventListener("mousemove", onMouseMove);
+    };
+
+    const cleanupDOM = () => {
+      htmlEl.removeAttribute("data-intro-active");
+      sectionEls.forEach((s) => s.removeAttribute("data-intro-section-ready"));
+      document.querySelectorAll("canvas").forEach((cv) => cv.removeAttribute("data-intro-built"));
+      tasks.forEach((t) => {
+        completeTask(t);
+        t.el.removeAttribute("data-intro-state");
+      });
     };
 
     const finish = (markPlayed: boolean) => {
       if (finished) return;
       finished = true;
       stop();
-      tasks.forEach(complete);
+      sound.dispose();
+      cleanupDOM();
       if (toolbarText) toolbarText.textContent = "Portfolio assembled";
       actors.forEach((a) => (a.c.el.style.opacity = "0"));
       layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, fill: "forwards" }).onfinish = () => layer.remove();
@@ -749,36 +888,42 @@ export default function IntroExperience() {
         try {
           sessionStorage.setItem(INTRO.storageKey, "1");
         } catch {
-          /* storage unavailable: the intro may replay on reload */
+          /* storage unavailable */
         }
       }
     };
 
-    const onUser = () => finish(true);
+    const onUser = (e: Event) => {
+      sound.unlock();
+      if (e instanceof KeyboardEvent) {
+        if (e.key === "m" || e.key === "M") {
+          toggleSound();
+          return;
+        }
+        if (e.key !== "Escape") return;
+      }
+      if (e.target instanceof Node && toolbar.contains(e.target)) return;
+      finish(true);
+    };
     const events = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
     events.forEach((ev) => window.addEventListener(ev, onUser, { passive: true }));
 
-    // Opening: header and hero are the first things to be built
+    // Opening: header and hero are registered as hidden tasks
     if (header) openSection(header);
     if (hero) openSection(hero);
     actors.forEach((a) => (a.phase = "wait"));
     raf = requestAnimationFrame(tick);
 
     return () => {
-      // Unmount (or React's dev double-mount): tear down without marking the intro as played
       if (!finished) {
         finished = true;
         stop();
       }
+      cleanupDOM();
       layer.remove();
-      tasks.forEach((t) => {
-        t.cover.remove();
-        t.overlay?.remove();
-      });
       htmlEl.style.scrollBehavior = prevBehavior;
     };
-  }, []);
+  }, [runId]);
 
   return null;
 }
-

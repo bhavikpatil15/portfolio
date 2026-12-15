@@ -11,6 +11,7 @@ import Contact from "./components/Contact";
 import Footer from "./components/Footer";
 import CursorFollower from "./components/ui/CursorFollower";
 import ParticleField from "./components/ui/ParticleField";
+import IntroExperience from "./intro/IntroExperience";
 
 export default function App() {
   return (
@@ -18,6 +19,7 @@ export default function App() {
       <ParticleField />
       <CursorFollower />
       <Loader />
+      <IntroExperience />
       <Navbar />
       <main>
         <Hero />

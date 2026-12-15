@@ -86,3 +86,16 @@
     @apply font-mono text-[10px] uppercase tracking-tech text-bone/50;
   }
 }
+
+/* Intro construction engine: keep unbuilt elements invisible without layout shift */
+html[data-intro-active="true"] header:not([data-intro-section-ready="true"]),
+html[data-intro-active="true"] main > *:not([data-intro-section-ready="true"]),
+html[data-intro-active="true"] footer:not([data-intro-section-ready="true"]),
+html[data-intro-active="true"] canvas:not([data-intro-built="true"]) {
+  opacity: 0 !important;
+}
+
+html[data-intro-active="true"] [data-intro-state="hidden"],
+html[data-intro-active="true"] [data-intro-state="approaching"] {
+  opacity: 0 !important;
+}

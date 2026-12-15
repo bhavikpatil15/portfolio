@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowUpRight, Github, Linkedin, Mail } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Github, Linkedin, Mail } from "lucide-react";
 
-const EMAIL: string | null = "bhavikpatil9429@gmail.com";
+const EMAIL = "bhavikpatil9428@gmail.com";
 const LINKEDIN: string | null = "https://www.linkedin.com/in/bhavik-patil-1a926738b";
 const GITHUB = "https://github.com/bhavikpatil15";
 
@@ -53,13 +54,46 @@ export default function Contact() {
           <div className="mx-auto h-px w-16 bg-ember" />
 
           <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <ContactLink href={EMAIL ? `mailto:${EMAIL}` : null} label="Email" icon={Mail} />
+            <EmailCopyButton email={EMAIL} />
             <ContactLink href={GITHUB} label="GitHub" icon={Github} />
             <ContactLink href={LINKEDIN} label="LinkedIn" icon={Linkedin} />
           </div>
         </motion.div>
       </div>
     </section>
+  );
+}
+
+function EmailCopyButton({ email }: { email: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(email);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={email}
+      className="group flex min-h-[64px] w-full cursor-pointer items-center justify-between gap-3 border border-bone/15 bg-void/40 px-4 py-4 font-mono text-[11px] uppercase tracking-tech text-bone/80 transition-all duration-300 hover:border-ember hover:text-bone"
+    >
+      <span className="flex items-center gap-2">
+        <Mail size={15} className="text-ember" />
+        {copied ? "Copied!" : "Copy Email"}
+      </span>
+      {copied ? (
+        <Check size={14} className="text-ember" />
+      ) : (
+        <Copy size={14} className="text-bone/40 transition-transform duration-300 group-hover:scale-110 group-hover:text-ember" />
+      )}
+    </button>
   );
 }
 

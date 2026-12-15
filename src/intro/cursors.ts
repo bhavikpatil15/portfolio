@@ -124,13 +124,13 @@ export class VirtualCursor {
       const ox = this.x - o.x;
       const oy = this.y - o.y;
       const d2 = ox * ox + oy * oy;
-      if (d2 > 0 && d2 < 80 * 80) {
+      if (d2 > 0 && d2 < 34 * 34) {
         const dd = Math.sqrt(d2);
-        const f = (80 - dd) / 80;
+        const f = (34 - dd) / 34;
         sx += (ox / dd) * f;
         sy += (oy / dd) * f;
       }
-      if (d2 < 220 * 220) {
+      if (d2 < 180 * 180) {
         cx += o.x;
         cy += o.y;
         ux += o.vx;
@@ -139,12 +139,12 @@ export class VirtualCursor {
       }
     }
     if (n) {
-      ax += sx * 380;
-      ay += sy * 380;
-      ax += ((cx / n) - this.x) * 0.5 * this.cohesion;
-      ay += ((cy / n) - this.y) * 0.5 * this.cohesion;
-      ax += ((ux / n) - this.vx) * 0.6;
-      ay += ((uy / n) - this.vy) * 0.6;
+      ax += sx * 190;
+      ay += sy * 190;
+      ax += ((cx / n) - this.x) * 1.15 * this.cohesion;
+      ay += ((cy / n) - this.y) * 1.15 * this.cohesion;
+      ax += ((ux / n) - this.vx) * 0.85;
+      ay += ((uy / n) - this.vy) * 0.85;
     }
 
     this.t += dt;

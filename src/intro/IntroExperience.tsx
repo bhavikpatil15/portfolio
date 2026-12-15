@@ -33,7 +33,7 @@ type Task = {
   isLeafText: boolean;
 };
 
-type ActorPhase = "wait" | "orbit" | "approach" | "create" | "refine" | "idle" | "disperse" | "gone";
+type ActorPhase = "wait" | "orbit" | "approach" | "create" | "refine" | "idle" | "follow" | "thrown" | "offscreen" | "returning" | "exiting" | "destroyed";
 
 type Actor = {
   c: VirtualCursor;
@@ -117,9 +117,42 @@ export default function IntroExperience() {
     let speedMult = 1;
     let mouseX = W() / 2;
     let mouseY = H() / 2;
+    let prevMouseX = mouseX;
+    let prevMouseY = mouseY;
+    let pvx = 0;
+    let pvy = 0;
+    let lastMouseT = performance.now();
     const onMouseMove = (e: PointerEvent | MouseEvent) => {
+      const now = performance.now();
+      const dtM = Math.max(0.008, (now - lastMouseT) / 1000);
+      const instVx = (e.clientX - prevMouseX) / dtM;
+      const instVy = (e.clientY - prevMouseY) / dtM;
+      pvx = pvx * 0.55 + instVx * 0.45;
+      pvy = pvy * 0.55 + instVy * 0.45;
+      prevMouseX = mouseX;
+      prevMouseY = mouseY;
       mouseX = e.clientX;
       mouseY = e.clientY;
+      lastMouseT = now;
+
+      const speed = Math.hypot(pvx, pvy);
+      if (ending && speed > 1350) {
+        const tNow = now - start;
+        actors.forEach((a) => {
+          if (a.phase === "follow" || a.phase === "orbit" || a.phase === "returning") {
+            const mult = rnd(0.75, 1.35);
+            const jitter = rnd(-0.22, 0.22);
+            const cos = Math.cos(jitter);
+            const sin = Math.sin(jitter);
+            const vx = (pvx * cos - pvy * sin) * mult;
+            const vy = (pvx * sin + pvy * cos) * mult;
+            a.c.vx = clamp(vx, -2400, 2400);
+            a.c.vy = clamp(vy, -2400, 2400);
+            a.phase = "thrown";
+            a.until = tNow + rnd(850, 1400);
+          }
+        });
+      }
     };
     window.addEventListener("pointermove", onMouseMove, { passive: true });
     window.addEventListener("mousemove", onMouseMove, { passive: true });
@@ -333,12 +366,12 @@ export default function IntroExperience() {
       const r = el.getBoundingClientRect();
       if (kind === "text") {
         const len = (el.textContent ?? "").trim().length;
-        return clamp(len * 16, 240, 780);
+        return clamp(len * 26, 600, 1800);
       }
-      if (kind === "image") return clamp(r.width * 0.9, 360, 720);
-      if (kind === "line") return clamp(r.width * 0.4, 240, 520);
-      if (kind === "button") return 340;
-      return clamp(r.width * 0.6, 300, 620);
+      if (kind === "image") return clamp(r.width * 1.4, 800, 1500);
+      if (kind === "line") return clamp(r.width * 0.8, 600, 1200);
+      if (kind === "button") return 700;
+      return clamp(r.width * 1.2, 800, 1600);
     };
 
     const registerTask = (el: HTMLElement, section: HTMLElement, kind: ComponentKind, parent: Task | null): Task => {
@@ -638,28 +671,60 @@ export default function IntroExperience() {
     // ---------- Physics + state machine per frame ----------
     const stepActor = (a: Actor, t: number, dt: number) => {
       const c = a.c;
-      if (a.phase === "disperse") {
+      if (a.phase === "exiting") {
         c.step(dt, groups[a.group], a.goal(), 1.4);
         if (c.x < -40 || c.x > W() + 40 || c.y < -40 || c.y > H() + 40) {
-          a.phase = "gone";
+          a.phase = "destroyed";
           c.el.style.opacity = "0";
         }
         return;
       }
-      if (a.phase === "gone" || a.phase === "wait") {
+      if (a.phase === "destroyed" || a.phase === "wait") {
         if (a.phase === "wait" && t >= a.entryAt) {
           c.el.style.opacity = "1";
           a.phase = "orbit";
         }
         return;
       }
+      if (a.phase === "thrown") {
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        const damp = Math.pow(0.22, dt);
+        c.vx *= damp;
+        c.vy *= damp;
+        c.place();
+        if (c.x < -50 || c.x > W() + 50 || c.y < -50 || c.y > H() + 50) {
+          a.phase = "offscreen";
+          c.el.style.opacity = "0";
+          a.until = t + rnd(650, 1200);
+        } else if (t >= a.until) {
+          a.phase = "returning";
+          a.until = t + 500;
+        }
+        return;
+      }
+      if (a.phase === "offscreen") {
+        if (t >= a.until && ending) {
+          c.el.style.opacity = "1";
+          a.phase = "returning";
+          a.until = t + 700;
+        }
+        return;
+      }
+      if (a.phase === "returning") {
+        c.step(dt, groups[a.group], { x: mouseX, y: mouseY }, 1.6, 900);
+        if (t >= a.until || c.distanceTo({ x: mouseX, y: mouseY }) < 70) {
+          a.phase = "follow";
+        }
+        return;
+      }
 
-      if (a.phase === "orbit") {
+      if (a.phase === "orbit" || a.phase === "follow") {
         a.orbitA += a.omega * dt;
         const cx = ending ? mouseX : W() / 2;
         const cy = ending ? mouseY : H() / 2;
         const rad = a.radius;
-        a.goal = () => ({ x: cx + Math.cos(a.orbitA) * rad, y: cy + Math.sin(a.orbitA) * rad * 0.6 });
+        a.goal = () => ({ x: cx + Math.cos(a.orbitA) * rad, y: cy + Math.sin(a.orbitA) * rad * 0.75 });
       }
 
       if (a.phase === "approach" && a.task) {
@@ -674,8 +739,8 @@ export default function IntroExperience() {
       }
 
       const flock = groups[a.group];
-      const gain = a.phase === "orbit" ? (ending ? 2.6 : 1.1) : a.phase === "create" ? 1.45 : 1;
-      const maxSp = a.phase === "create" ? 680 : ending && a.phase === "orbit" ? 1200 : undefined;
+      const gain = a.phase === "follow" ? 2.6 : a.phase === "orbit" ? 1.1 : a.phase === "create" ? 1.45 : 1;
+      const maxSp = a.phase === "create" ? 680 : a.phase === "follow" ? 1200 : undefined;
       c.step(dt, flock, a.goal(), gain, maxSp);
 
       if (a.phase === "approach") {
@@ -782,25 +847,25 @@ export default function IntroExperience() {
       toolbar.insertBefore(replayBtn, speedBtn ?? null);
 
       actors.forEach((a) => {
-        a.phase = "orbit";
+        a.phase = "follow";
         a.c.el.style.opacity = "1";
-        a.radius = rnd(14, 52);
+        a.radius = rnd(12, 46);
         a.omega = rnd(1.4, 2.2) * (a.omega < 0 ? -1 : 1);
         hideSelection(a);
         a.rect.style.display = "none";
         a.c.setShape("pointer");
       });
-      timers.push(window.setTimeout(() => void scrollTween(0, 1400), 600));
+      timers.push(window.setTimeout(() => void scrollTween(0, 1400).then(() => finish(true)), 600));
     };
 
     // ---------- Adaptive cursor count ----------
     const shed = () => {
-      const alive2 = actors.filter((a) => a.phase !== "gone" && a.phase !== "wait");
+      const alive2 = actors.filter((a) => a.phase !== "destroyed" && a.phase !== "wait");
       if (alive2.length <= INTRO.minCursors) return;
       const victim = alive2[alive2.length - 1 - shedCount];
       if (!victim) return;
       shedCount++;
-      victim.phase = "gone";
+      victim.phase = "destroyed";
       victim.c.el.style.opacity = "0";
       if (victim.task && victim.task.state !== "completed") {
         setTaskState(victim.task, "hidden");
@@ -881,8 +946,12 @@ export default function IntroExperience() {
       sound.dispose();
       cleanupDOM();
       if (toolbarText) toolbarText.textContent = "Portfolio assembled";
-      actors.forEach((a) => (a.c.el.style.opacity = "0"));
-      layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, fill: "forwards" }).onfinish = () => layer.remove();
+      actors.forEach((a) => {
+        a.phase = "destroyed";
+        a.c.el.remove();
+      });
+      actors.length = 0;
+      layer.remove();
       htmlEl.style.scrollBehavior = prevBehavior;
       if (markPlayed) {
         try {

@@ -11,7 +11,7 @@ import Contact from "./components/Contact";
 import Footer from "./components/Footer";
 import CursorFollower from "./components/ui/CursorFollower";
 import ParticleField from "./components/ui/ParticleField";
-import IntroExperience from "./components/ui/IntroExperience";
+import IntroExperience from "./intro/IntroExperience";
 
 export default function App() {
   return (

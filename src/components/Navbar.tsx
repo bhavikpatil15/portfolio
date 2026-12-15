@@ -57,7 +57,7 @@ export default function Navbar() {
     >
       <nav className="mx-auto flex h-16 max-w-[1600px] items-center justify-between px-5 md:px-10">
         <a href="#top" className="group flex items-baseline gap-1" aria-label="Back to top">
-          <span className="font-display text-3xl leading-none tracking-wide text-bone">BP</span>
+          <span data-sr-logo className="font-display text-3xl leading-none tracking-wide text-bone">BP</span>
           <span className="font-display text-3xl leading-none text-ember transition-transform duration-300 group-hover:translate-x-0.5">
             .
           </span>

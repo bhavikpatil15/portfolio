@@ -159,6 +159,11 @@ export default function IntroExperience() {
     window.addEventListener("mousemove", onMouseMove, { passive: true });
     const sound = new IntroSound();
     sound.unlock();
+    if (sndBtn) {
+      sndBtn.style.boxShadow = "0 0 0 2px rgba(13,153,255,.65)";
+      sndBtn.style.borderRadius = "999px";
+      sndBtn.title = "Click or press M to enable sound";
+    }
 
     // ---------- Layer, canvas, monogram, toolbar, skip ----------
     const layer = h("div", "position:fixed;inset:0;z-index:900;pointer-events:none;overflow:hidden");

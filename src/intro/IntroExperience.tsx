@@ -158,6 +158,7 @@ export default function IntroExperience() {
     window.addEventListener("pointermove", onMouseMove, { passive: true });
     window.addEventListener("mousemove", onMouseMove, { passive: true });
     const sound = new IntroSound();
+    sound.unlock();
 
     // ---------- Layer, canvas, monogram, toolbar, skip ----------
     const layer = h("div", "position:fixed;inset:0;z-index:900;pointer-events:none;overflow:hidden");
@@ -973,6 +974,7 @@ export default function IntroExperience() {
         if (e.key !== "Escape") return;
       }
       if (e.target instanceof Node && toolbar.contains(e.target)) return;
+      if (!split && e.type === "pointerdown") return;
       finish(true);
     };
     const events = ["wheel", "touchstart", "keydown", "pointerdown"] as const;

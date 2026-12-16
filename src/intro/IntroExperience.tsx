@@ -123,6 +123,7 @@ export default function IntroExperience() {
     let pvy = 0;
     let lastMouseT = performance.now();
     const onMouseMove = (e: PointerEvent | MouseEvent) => {
+      sound.unlock();
       const now = performance.now();
       const dtM = Math.max(0.008, (now - lastMouseT) / 1000);
       const instVx = (e.clientX - prevMouseX) / dtM;

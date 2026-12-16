@@ -48,7 +48,7 @@ export const PROJECTS: Project[] = [
     tech: ["Web Development", "Supabase"],
     preview: "parkease",
     github: null,
-    live: null,
+    live: "https://parking-management-ed-project-wvx3.vercel.app/",
   },
   {
     id: "vega-os",

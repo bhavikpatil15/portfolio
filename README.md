@@ -1,8 +1,8 @@
 # BP. — Portfolio Foundation
 
-[![Live Site](https://img.shields.io/badge/%E2%96%B6%20OPEN%20LIVE%20SITE-portfolio--psi--pied--76.vercel.app-E52525?style=for-the-badge&labelColor=050505)](https://portfolio-psi-pied-76.vercel.app/#top)
+[![Live Site](https://img.shields.io/badge/%E2%96%B6%20OPEN%20LIVE%20SITE-cosmocom.in-E52525?style=for-the-badge&labelColor=050505)](https://cosmocom.in)
 
-> **Live site:** https://portfolio-psi-pied-76.vercel.app/#top
+> **Live site:** https://cosmocom.in
 
 > **A note from me:** I'm still working on my skills and don't know a lot of things yet, but I'm learning, and I will keep modifying this portfolio from time to time as I grow.
 
